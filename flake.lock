@@ -63,8 +63,8 @@
     "yt-dlp": {
       "flake": false,
       "locked": {
-        "lastModified": 1793053073,
-        "narHash": "sha256-ybkXpj2lWA0Tz/GJdtAX6zjSPtt1GqEBMnvfyJc+nT4=",
+        "lastModified": 1795476788,
+        "narHash": "sha256-pr8IeT7LI0CygbBhGV3yUUGYarphnhlz3xYBq7e7bhc=",
         "type": "tarball",
         "url": "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.tar.gz"
       },

@@ -167,3 +167,15 @@ Cloak CDP is always host `127.0.0.1:9222`. when chrome is in `vpn-browser`,
 `vpn-netns-cdp` forwards that port into the netns. do not Funnel 9222.
 
 launch-time join only: `bmullvad connect` does not move windows already open.
+
+## WebGPU on sfnix
+
+The laptop's Mesa RADV driver exposes Vulkan `shaderFloat16` and
+`storageBuffer16BitAccess`. NeDO tests both the browser's `shader-f16`
+device request and canvas rendering; a non-null adapter alone is not a pass.
+Firefox release needs `dom.webgpu.enabled=true`. Chromium needs Vulkan for
+Dawn but uses ANGLE OpenGL for Wayland compositing (`--use-angle=gl`).
+Cloak 146 needs `steam-run` for its graphics libraries and ANGLE Vulkan
+instead of its SwiftShader default. The launcher still joins `vpn-browser`
+before starting the runtime. `CLOAK_RENDERER=software cloak` opts out.
+These laptop-only defaults take effect after a rebuild and browser restart.

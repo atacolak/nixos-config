@@ -12,6 +12,14 @@ CDP_PORT="${CLOAK_CDP_PORT:-9222}"
 NIX_LD_DIR="/run/current-system/sw/share/nix-ld/lib"
 JANITOR="${CLOAK_JANITOR:-cloak-janitor}"
 
+browser_runtime=()
+renderer_args=(--use-angle=swiftshader)
+if [[ "${CLOAK_RENDERER:-software}" == vulkan ]]; then
+  # The upstream binary needs an FHS graphics stack to load the host RADV ICD.
+  browser_runtime=(steam-run)
+  renderer_args=(--use-angle=vulkan --enable-features=Vulkan)
+fi
+
 if [[ ! -x "${CHROME}" ]]; then
   echo "cloak: missing chrome at ${CHROME}" >&2
   echo "download: GitHub CloakHQ/cloakbrowser release chromium-v146.0.7680.177.5" >&2
@@ -69,7 +77,7 @@ if JANITOR_BIN="$(command -v "${JANITOR}" 2>/dev/null)"; then
   setsid "${JANITOR_BIN}" --port "${CDP_PORT}" --daemon >/dev/null 2>&1 </dev/null &
 fi
 
-exec bmullvad-join -- "${CHROME}" \
+exec bmullvad-join -- "${browser_runtime[@]}" "${CHROME}" \
   --user-data-dir="${PROFILE}" \
   --remote-debugging-port="${CDP_PORT}" \
   --remote-debugging-address=127.0.0.1 \
@@ -79,7 +87,7 @@ exec bmullvad-join -- "${CHROME}" \
   --fingerprint-platform=windows \
   --ozone-platform=wayland \
   --use-gl=angle \
-  --use-angle=swiftshader \
+  "${renderer_args[@]}" \
   --disable-session-crashed-bubble \
   --hide-crash-restore-bubble \
   --restore-last-session \

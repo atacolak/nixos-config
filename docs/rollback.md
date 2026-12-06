@@ -20,3 +20,11 @@ if the machine cannot boot/use the new generation, choose an older generation fr
 2. revert or patch the repo.
 3. `nixrebuild --eval`
 4. `nixrebuild` only after understanding the failure mode.
+
+## restoring COSMIC preferences
+
+`cosmic-restore` copies the entries in `home/files/cosmic-live` over the matching live settings. It keeps live-only entries, but it does overwrite newer values for keys present in the snapshot. Preview those changes with:
+
+```bash
+rsync -ani ~/nixos-config/home/files/cosmic-live/ ~/.config/cosmic/
+```

@@ -11,5 +11,6 @@ if [ ! -d "$src" ]; then
 fi
 
 mkdir -p "$dst"
-rsync -a --delete "$src"/ "$dst"/
-echo "cosmic settings restored from repo (relogin to apply compositor settings)"
+# A snapshot can predate new app or theme keys. Restore its entries only.
+rsync -a "$src"/ "$dst"/
+echo "snapshot entries restored; settings absent from the snapshot were kept"

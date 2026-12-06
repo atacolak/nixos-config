@@ -105,7 +105,12 @@ let
 
   shotSaveArea = pkgs.writeShellApplication {
     name = "shot-save-area";
-    runtimeInputs = with pkgs; [ grim slurp zenity libnotify coreutils glib ];
+    runtimeInputs = with pkgs; [
+      grim slurp zenity libnotify coreutils
+      (writeShellScriptBin "portal-save-path" ''
+        exec ${(python3.withPackages (ps: [ ps.dbus-next ]))}/bin/python3 ${./scripts/portal-save-path.py} "$@"
+      '')
+    ];
     text = builtins.readFile ./scripts/shot-save-area;
   };
 

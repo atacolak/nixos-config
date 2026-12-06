@@ -8,18 +8,17 @@ the executable nix is `hosts/laptop/keyboard.nix`. do not "clarify" it. this pag
 
 that is not a KDE remap and it is not a Sway `bindsym`. kmonad owns the physical key.
 
-in `keyboard.nix` the layer is literally:
-
-```
-(defalias
-  capdance (multi-tap 300 lmet caps)
-)
-```
+`keyboard.nix` keeps the original `multi-tap 300 lmet caps` mapping. A
+separate Caps-only marker is canceled on any other key press.
 
 device: `/dev/input/by-path/platform-i8042-serio-0-event-kbd`
 
 single press / hold → `lmet` (Super/Meta, which Sway calls `$mod` / Mod4).
 quick double tap inside 300ms → real Caps Lock.
+- Hold Caps by itself for 300 ms in COSMIC to peek at Workspaces Overview.
+  Release it to dismiss the overview; using Caps as a shortcut modifier
+  cancels the peek. The COSMIC session receives only the marker edges,
+  not access to the keyboard device.
 
 the idea of "double-tap caps for caps lock, otherwise Super" is something i remember finding on reddit *or* stack overflow. i do not have the thread. do not invent one. the origin stays unverified.
 

@@ -52,7 +52,7 @@ ext_args=()
 if [[ -d "${EXT_ROOT}" ]]; then
   # -L: home-manager installs managed extensions as symlinks into the store.
   # Plain `find -type d` skips those, so they silently never load.
-  mapfile -t ext_dirs < <(find -L "${EXT_ROOT}" -mindepth 1 -maxdepth 1 -type d -exec test -f '{}/manifest.json' ';' -print | sort)
+  mapfile -t ext_dirs < <(find -L "${EXT_ROOT}" -mindepth 1 -maxdepth 1 -type d ! -name '*.hm-bak' -exec test -f '{}/manifest.json' ';' -print | sort)
   if ((${#ext_dirs[@]})); then
     IFS=,
     ext_args+=(--disable-extensions-except="${ext_dirs[*]}" --load-extension="${ext_dirs[*]}")

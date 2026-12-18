@@ -161,6 +161,32 @@ let
     text = builtins.readFile ./scripts/bmullvad-join;
   };
 
+  browserChromium = let
+    chromium = pkgs.ungoogled-chromium.override {
+      # Dawn uses RADV while ANGLE keeps Wayland compositing on OpenGL.
+      commandLineArgs = "--enable-features=WaylandWindowDecorations,Vulkan --use-angle=gl";
+    };
+    launcher = pkgs.writeShellApplication {
+      name = "chromium";
+      text = ''
+        root="$HOME/.cloakbrowser/extensions"
+        extensions=()
+        for name in bitwarden bmullvad-region dark-reader gemini-mcp-autoallow obsidian-clipper return-yt-dislike simple-translate sponsorblock ublock; do
+          if [[ -f "$root/$name/manifest.json" ]]; then
+            extensions+=("$root/$name")
+          fi
+        done
+        IFS=,
+        exec ${bmullvadJoin}/bin/bmullvad-join -- ${chromium}/bin/chromium \
+          --load-extension="''${extensions[*]}" --allow-legacy-extension-manifests \
+          --disable-features=ExtensionManifestV2Unsupported,ExtensionManifestV2Disabled "$@"
+      '';
+    };
+  in pkgs.symlinkJoin {
+    name = "chromium-browser";
+    paths = [ launcher chromium ];
+  };
+
   bmullvad = pkgs.writeShellApplication {
     name = "bmullvad";
     excludeShellChecks = [ "SC2016" ];
@@ -459,10 +485,7 @@ in
     firefoxSession
     cloak
     steam-run
-    (if osConfig.networking.hostName == "sfnix" then ungoogled-chromium.override {
-      # Dawn uses RADV while ANGLE keeps Wayland compositing on OpenGL.
-      commandLineArgs = "--enable-features=WaylandWindowDecorations,Vulkan --use-angle=gl";
-    } else ungoogled-chromium)
+    (if osConfig.networking.hostName == "sfnix" then browserChromium else ungoogled-chromium)
     wireguard-tools
     nwg-displays
     calibre

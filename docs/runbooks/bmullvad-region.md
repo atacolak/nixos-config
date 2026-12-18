@@ -29,9 +29,9 @@ connections may need to reconnect after changing IP.
 
 ## why it feels instant
 
-opening the popup paints from `chrome.storage.local` first and only then asks
-the host. measured: ~70 ms warm vs ~260 ms when boot awaited the host.
-the relay list is cached for 6 h, the last status is cached on every refresh.
+The popup caches the exit list for 6 h. It waits for the current WireGuard
+peer and handshake before showing the active location or enabling power.
+The saved location is a preference, not proof of the current exit.
 
 ## files
 

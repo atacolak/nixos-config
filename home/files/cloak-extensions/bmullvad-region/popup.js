@@ -329,8 +329,6 @@ async function refresh() {
   const s = await call("status");
   status = s.status || s;
   renderStatus();
-  // Remember it so the next open paints immediately.
-  try { chrome.storage.local.set({ "bmullvad.status": status }); } catch (_) {}
   return status;
 }
 
@@ -341,24 +339,21 @@ async function boot() {
   $disconnect.addEventListener("click", toggleVpn);
   $search.focus();
 
-  // Paint from cache and stop. Nothing below this line may block the first
-  // frame: opening the popup must not wait on the native host at all.
+  // Locations can be cached, but never show a previous exit as live.
+  $disconnect.disabled = true;
   let staged = false;
   try {
-    const cache = await chrome.storage.local.get(["bmullvad.status", CACHE_KEY]);
-    if (cache["bmullvad.status"]) status = cache["bmullvad.status"];
-    const hit = cache[CACHE_KEY];
+    const hit = (await chrome.storage.local.get(CACHE_KEY))[CACHE_KEY];
     if (hit && Array.isArray(hit.relays) && hit.relays.length) {
       relays = hit.relays;
       staged = true;
     }
   } catch (_) {}
-  renderStatus();
   if (relays.length) render();
   if (!relays.length) $footer.textContent = "loading exits…";
 
   // Whatever is still missing gets filled in behind the painted frame.
-  refresh().catch((e) => { $err.textContent = e.message; });
+  refresh().then(() => render()).catch((e) => { $err.textContent = e.message; });
   if (!staged) {
     loadRelays()
       .then(() => render())

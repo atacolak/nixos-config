@@ -149,7 +149,6 @@ async function sync() {
   try {
     const s = await call("status");
     await paint(s.state, s.cc);
-    chrome.storage.local.set({ "bmullvad.status": s });
     return s;
   } catch (_) {
     // host missing (older generation, or bmullvad off PATH): show the honest

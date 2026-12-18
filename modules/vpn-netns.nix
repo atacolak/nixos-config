@@ -161,6 +161,9 @@ in
     partOf = [ "vpn-netns.service" ];
     restartIfChanged = false;
     stopIfChanged = false;
+    # slirp's sandbox detaches its old root after pivot_root. Isolate the
+    # whole mount tree first so shared /dev and /sys submounts stay on host.
+    serviceConfig.PrivateMounts = true;
     serviceConfig.ExecStart = "${pkgs.slirp4netns}/bin/slirp4netns --configure --disable-host-loopback --enable-sandbox --enable-seccomp --netns-type=path /run/netns/${ns} bm-direct0";
   };
 

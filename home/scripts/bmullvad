@@ -171,7 +171,13 @@ parse_location_args() {
 
 ctl_do() {
   need_ctl
-  "${SUDO}" "${CTL}" "$1"
+  if [[ "$1" != disconnect ]]; then
+    [[ -f "${PEER_FILE}" ]] || resolve_peer || return
+    if has_netns; then
+      swap_peer_in_place || return
+    fi
+  fi
+  "${SUDO}" -n "${CTL}" "$1"
 }
 
 cmd_connect() {
@@ -183,9 +189,6 @@ cmd_connect() {
       *) echo "bmullvad connect: unknown option $1" >&2; exit 2 ;;
     esac
   done
-  if [[ ! -f "${PEER_FILE}" ]]; then
-    resolve_peer
-  fi
   ctl_do connect
   if [[ "${wait}" -eq 1 ]]; then
     local n=0 state=""
@@ -211,9 +214,6 @@ cmd_disconnect() {
 }
 
 cmd_reconnect() {
-  if [[ ! -f "${PEER_FILE}" ]]; then
-    resolve_peer
-  fi
   ctl_do reconnect
 }
 
@@ -246,23 +246,30 @@ peer_field() {
   ' "${PEER_FILE}"
 }
 
-# Seconds since the last WireGuard handshake, or empty when there is none.
-# A netns that exists but never handshook is a dead tunnel, not a connection:
-# that is how an unregistered device key stayed invisible for weeks.
-handshake_age() {
-  local raw=""
-  [[ -x "${NSEXEC}" ]] || return 0
-  raw=$("${SUDO}" "${NSEXEC}" "${WG}" show wg-browser latest-handshakes 2>/dev/null || true)
-  raw=$(awk '{print $2; exit}' <<<"${raw}")
-  [[ "${raw:-0}" =~ ^[0-9]+$ ]] || return 0
-  (( raw == 0 )) && return 0
-  echo $(( $(date +%s) - raw ))
+# Read identity and handshake together. The saved selection can differ from
+# the peer in a surviving namespace after a failed switch or rebuild.
+local_status() {
+  local state=stale peer="" stamp="" cache="${RELAYS_FILE}"
+  case "$(mode)" in
+    absent|direct) state=disconnected ;;
+    vpn)
+      if read -r peer stamp < <("${SUDO}" -n "${NSEXEC}" "${WG}" show wg-browser latest-handshakes) &&
+        [[ "$stamp" =~ ^[0-9]+$ ]] && (( stamp > 0 && $(date +%s) - stamp <= 180 )); then
+        state=connected
+      fi
+      ;;
+  esac
+  if [[ -z "$peer" || ! -s "$cache" ]]; then cache=/dev/null; fi
+  "${JQ}" -cn --arg state "$state" --arg key "$peer" --slurpfile data "$cache" '
+    (first($data[0][]? | select(.pubkey == $key)) // {}) as $r |
+    {state:$state, relay:($r.hostname // ""), city:($r.city_name // ""),
+     country:($r.country_name // ""), cc:($r.country_code // "")}'
 }
 
 # One word for the operator: connected, stale, or disconnected.
 tunnel_state() {
   local state vis=""
-  state=$(local_state)
+  state=$(local_status | "${JQ}" -r .state)
   if [[ $state != connected ]]; then echo "$state"; return; fi
   vis=$(visible_json 2>/dev/null || true)
   if [[ -n "${vis}" ]] && [[ "$("${JQ}" -r '.mullvad_exit_ip // false' <<<"${vis}")" != "true" ]]; then
@@ -293,12 +300,13 @@ cmd_status() {
     country=$("${JQ}" -r '.country // empty' <<<"${vis}")
     exit_ip=$("${JQ}" -r '.mullvad_exit_ip // false' <<<"${vis}")
   fi
-  hostname=$(peer_field hostname)
-  city_name=$(peer_field city_name)
-  country_name=$(peer_field country_name)
-
-  local state=""
-  state=$(tunnel_state)
+  local snapshot state
+  snapshot=$(local_status)
+  hostname=$("${JQ}" -r .relay <<<"$snapshot")
+  city_name=$("${JQ}" -r .city <<<"$snapshot")
+  country_name=$("${JQ}" -r .country <<<"$snapshot")
+  state=$("${JQ}" -r .state <<<"$snapshot")
+  if [[ "$state" == connected && -n "$vis" && "$exit_ip" != true ]]; then state=stale; fi
 
   if [[ "${json_out}" -eq 1 ]]; then
     "${JQ}" -n \
@@ -534,39 +542,12 @@ ext_list() {
   ' "${RELAYS_FILE}"
 }
 
-# Local-only tunnel state: no network round trip, so the popup stays instant.
-local_state() {
-  case "$(mode)" in
-    absent|direct) echo disconnected; return ;;
-    vpn) ;;
-    *) echo stale; return ;;
-  esac
-  local age
-  age=$(handshake_age)
-  if [[ -z "${age}" ]] || (( age > 180 )); then
-    echo stale
-  else
-    echo connected
-  fi
-}
-
 ext_status() {
-  local state relay city country codename managed=false
   if in_browser_netns; then
-    managed=true
-    state=$(local_state)
+    local_status | "${JQ}" -c '. + {managed:true}'
   else
-    state=disconnected
+    ext_reply '{state:"disconnected", managed:false, relay:"", city:"", country:"", cc:""}'
   fi
-  relay=$(peer_field hostname)
-  city=$(peer_field city_name)
-  country=$(peer_field country_name)
-  # country_code drives the little flag badge on the toolbar icon
-  codename=$(peer_field country_code)
-
-  ext_reply --arg state "${state}" --arg relay "${relay}" --argjson managed "${managed}" \
-    --arg city "${city}" --arg country "${country}" --arg cc "${codename}" \
-    '{state:$state, relay:$relay, managed:$managed, city:$city, country:$country, cc:$cc}'
 }
 
 ext_require_browser() {
@@ -578,7 +559,7 @@ ext_require_browser() {
 
 ext_power() {
   ext_require_browser || return 1
-  if ! "${SUDO}" -n "${CTL}" "$1" >&2; then
+  if ! ctl_do "$1" >&2; then
     ext_reply '{error:"Could not change the browser network mode."}'
     return 1
   fi

@@ -50,8 +50,17 @@ need_ctl() {
   fi
 }
 
-is_up() {
+has_netns() {
   [[ -e "${NS_PATH}" ]]
+}
+
+mode() {
+  if ! has_netns; then echo absent; return; fi
+  "${SUDO}" -n "${CTL}" mode 2>/dev/null || echo blocked
+}
+
+in_browser_netns() {
+  has_netns && [[ $(stat -Lc %i /proc/self/ns/net) == "$(stat -Lc %i "${NS_PATH}")" ]]
 }
 
 ensure_dirs() {
@@ -114,7 +123,8 @@ write_peer_from_json() {
 pick_relay_json() {
   local country="$1" city="$2" host="$3"
   ensure_relays
-  "${JQ}" -c --arg c "${country}" --arg y "${city}" --arg h "${host}" '
+  "${JQ}" -c --arg c "${country}" --arg y "${city}" --arg h "${host}" \
+    --arg current "$(peer_field hostname)" '
     map(select(.active == true))
     | if $h != "" then
         map(select(.hostname == $h))
@@ -126,7 +136,7 @@ pick_relay_json() {
           and ($y == "" or .city_code == $y)
         ))
       end
-    | .[0] // empty
+    | sort_by(.hostname != $current) | .[0] // empty
   ' "${RELAYS_FILE}"
 }
 
@@ -208,7 +218,7 @@ cmd_reconnect() {
 }
 
 visible_json() {
-  if is_up && [[ -x "${NSEXEC}" ]]; then
+  if has_netns && [[ -x "${NSEXEC}" ]]; then
     "${SUDO}" "${NSEXEC}" "${CURL}" -fsS --max-time 4 "${AMI_URL}"
   else
     "${CURL}" -fsS --max-time 4 "${AMI_URL}"
@@ -241,7 +251,6 @@ peer_field() {
 # that is how an unregistered device key stayed invisible for weeks.
 handshake_age() {
   local raw=""
-  is_up || return 0
   [[ -x "${NSEXEC}" ]] || return 0
   raw=$("${SUDO}" "${NSEXEC}" "${WG}" show wg-browser latest-handshakes 2>/dev/null || true)
   raw=$(awk '{print $2; exit}' <<<"${raw}")
@@ -252,13 +261,9 @@ handshake_age() {
 
 # One word for the operator: connected, stale, or disconnected.
 tunnel_state() {
-  is_up || { echo disconnected; return 0; }
-  local age="" vis=""
-  age=$(handshake_age)
-  if [[ -z "${age}" ]] || (( age > 180 )); then
-    echo stale
-    return 0
-  fi
+  local state vis=""
+  state=$(local_state)
+  if [[ $state != connected ]]; then echo "$state"; return; fi
   vis=$(visible_json 2>/dev/null || true)
   if [[ -n "${vis}" ]] && [[ "$("${JQ}" -r '.mullvad_exit_ip // false' <<<"${vis}")" != "true" ]]; then
     echo stale
@@ -324,7 +329,7 @@ cmd_status() {
   if [[ -n "${ip}" ]]; then
     echo "    Visible location:       ${country:-?}${city:+, ${city}}. IPv4: ${ip}"
   fi
-  if [[ "${verbose}" -eq 1 ]] && is_up; then
+  if [[ "${verbose}" -eq 1 && ${state} != disconnected ]] && has_netns; then
     "${SUDO}" "${NSEXEC}" "${WG}" show wg-browser || true
   fi
   [[ "${state}" == "connected" ]]
@@ -362,17 +367,21 @@ cmd_relay_update() {
 
 cmd_relay_set_location() {
   parse_location_args "$@"
+  local json
+  json=$(pick_relay_json "${COUNTRY}" "${CITY}" "${HOSTNAME}") || return
+  if [[ -z "${json}" ]]; then
+    echo "bmullvad: no matching WireGuard relay for ${COUNTRY} ${CITY} ${HOSTNAME}" >&2
+    return 1
+  fi
   write_location
-  resolve_peer
+  write_peer_from_json "${json}"
   echo "Relay constraint: ${COUNTRY:-any} ${CITY} ${HOSTNAME} -> $(peer_field hostname)"
-  if is_up; then
+  if has_netns; then
     swap_peer_in_place
   fi
 }
 
-# Point the running tunnel at the new peer without recreating the netns.
-# A full reconnect would delete vpn-browser, which kills every process inside it —
-# that is the browser. So: drop the old peer, add the new one, keep the ns.
+# Change only the WireGuard peer; keep the browser namespace and processes.
 swap_peer_in_place() {
   local endpoint old_peer new_peer
   endpoint=$(peer_field Endpoint)
@@ -382,11 +391,11 @@ swap_peer_in_place() {
     return 1
   fi
   # the old peer's public key is whatever wg currently has configured
-  old_peer=$("${SUDO}" "${NSEXEC}" "${WG}" show wg-browser peers 2>/dev/null | head -1)
-  if [[ -n "${old_peer}" ]]; then
-    "${SUDO}" "${NSEXEC}" "${WG}" set wg-browser peer "${old_peer}" remove
+  old_peer=$("${SUDO}" -n "${NSEXEC}" "${WG}" show wg-browser peers) || return
+  if [[ -n "${old_peer}" && "${old_peer}" != "${new_peer}" ]]; then
+    "${SUDO}" -n "${NSEXEC}" "${WG}" set wg-browser peer "${old_peer}" remove || return
   fi
-  "${SUDO}" "${NSEXEC}" "${WG}" set wg-browser peer "${new_peer}" \
+  "${SUDO}" -n "${NSEXEC}" "${WG}" set wg-browser peer "${new_peer}" \
     endpoint "${endpoint}" \
     allowed-ips 0.0.0.0/0,::0/0 \
     persistent-keepalive 25
@@ -527,10 +536,11 @@ ext_list() {
 
 # Local-only tunnel state: no network round trip, so the popup stays instant.
 local_state() {
-  if ! is_up; then
-    echo disconnected
-    return 0
-  fi
+  case "$(mode)" in
+    absent|direct) echo disconnected; return ;;
+    vpn) ;;
+    *) echo stale; return ;;
+  esac
   local age
   age=$(handshake_age)
   if [[ -z "${age}" ]] || (( age > 180 )); then
@@ -541,29 +551,44 @@ local_state() {
 }
 
 ext_status() {
-  local state relay city country codename ip=""
-  state=$(local_state)
+  local state relay city country codename managed=false
+  if in_browser_netns; then
+    managed=true
+    state=$(local_state)
+  else
+    state=disconnected
+  fi
   relay=$(peer_field hostname)
   city=$(peer_field city_name)
   country=$(peer_field country_name)
   # country_code drives the little flag badge on the toolbar icon
   codename=$(peer_field country_code)
 
-  ext_reply --arg state "${state}" --arg relay "${relay}" --arg ip "${ip}" \
+  ext_reply --arg state "${state}" --arg relay "${relay}" --argjson managed "${managed}" \
     --arg city "${city}" --arg country "${country}" --arg cc "${codename}" \
-    '{state:$state, relay:$relay, ip:$ip, city:$city, country:$country, cc:$cc}'
+    '{state:$state, relay:$relay, managed:$managed, city:$city, country:$country, cc:$cc}'
 }
 
-# Tear the tunnel down. Separate from `down` on purpose: this answers JSON on
-# stdout, and the ctl path must not leak any text into that stream.
-ext_down() {
-  "${SUDO}" "${CTL}" disconnect >&2 2>/dev/null || true
-  ext_reply --arg state "$(local_state)" '{state:$state}'
+ext_require_browser() {
+  if ! in_browser_netns; then
+    ext_reply '{error:"Quit and reopen the browser once to enable in-window VPN controls."}'
+    return 1
+  fi
+}
+
+ext_power() {
+  ext_require_browser || return 1
+  if ! "${SUDO}" -n "${CTL}" "$1" >&2; then
+    ext_reply '{error:"Could not change the browser network mode."}'
+    return 1
+  fi
+  ext_status
 }
 
 ext_set() {
   local cc="$1" city="$2"
   [[ -n "${cc}" ]] || { ext_reply --arg e "missing country code" '{error:$e}'; return 1; }
+  ext_require_browser || return 1
   # keep stdout clean: the switch writes its own text, so send it to stderr
   if [[ -n "${city}" ]]; then
     cmd_relay_set_location "${cc}" "${city}" >&2 || {
@@ -574,8 +599,11 @@ ext_set() {
       ext_reply --arg e "could not switch" '{error:$e}'; return 1
     }
   fi
-  ext_reply --arg relay "$(peer_field hostname)" --arg state "$(tunnel_state)" \
-    '{relay:$relay, state:$state}'
+  if ! "${SUDO}" -n "${CTL}" connect >&2; then
+    ext_reply '{error:"The relay was selected but the VPN could not start."}'
+    return 1
+  fi
+  ext_status
 }
 
 # Read one JSON request and answer it. Used as the native messaging host body.
@@ -589,7 +617,8 @@ cmd_ext() {
   case "${op}" in
     list) ext_list ;;
     status) ext_status ;;
-    down) ext_down ;;
+    up) ext_power connect ;;
+    down) ext_power disconnect ;;
     set)
       ext_set "$("${JQ}" -r '.cc // empty' <<<"${req}")" \
               "$("${JQ}" -r '.city // empty' <<<"${req}")"

@@ -12,20 +12,20 @@ mullvad stay where they are. only processes inside `vpn-browser` move.
   tunnel is down the icon is the desaturated Mullvad mark instead — no badge,
   no slash, the whole icon changes.
 - **header**: `connected` (green) / `stale` (amber) / `disconnected` (red).
-- **power button** left of the relay text: disconnects the browser tunnel.
-  disabled when there is nothing to disconnect.
+- **power button** left of the relay text: connects or switches to a direct
+  connection, without closing Cloak.
 
 ## what the switch actually does
 
-`bmullvad relay set location` used to stop and start the `vpn-netns` unit. that
-deletes the namespace, which kills every process inside it — including the
-browser.
+On sfnix, normal Chromium and Cloak share `vpn-browser` in both modes.
+Changing the region or power in either browser affects both. Profiles,
+passwords and extension settings stay separate. Off uses a direct
+userspace network route. On stops that route before enabling WireGuard. A
+failing VPN never falls back to direct unless you explicitly switch it off.
 
-now the switch replaces the WireGuard peer **in place**:
-
-- same `vpn-browser` namespace, same inode, same PIDs
-- one `wg set ... peer <old> remove` then `wg set ... peer <new>`
-- the browser never restarts and never loses its sockets
+Picking a location enables the VPN and changes its peer without replacing the
+namespace. Tabs and the browser process stay open, but existing network
+connections may need to reconnect after changing IP.
 
 ## why it feels instant
 
@@ -76,9 +76,10 @@ one JSON line. ops:
 
 ```text
 list    -> { relays: [{cc, cn, cityCode, city}, ...] }
-status  -> { state, relay, ip, city, country, cc }
-set     -> { relay, state }        args: {cc} or {cc, city}
-down    -> { state }
+status  -> { state, relay, managed, city, country, cc }
+set     -> status; select a location and connect        args: {cc} or {cc, city}
+up      -> status; connect to the selected relay
+down    -> status; switch to direct egress
 ```
 
 `state` is local-only (handshake age), so opening the popup never waits on the
@@ -89,11 +90,12 @@ network.
 ```bash
 readlink ~/.cloakbrowser/extensions/bmullvad-region || ls -l ~/.cloakbrowser/extensions/bmullvad-region
 jq -c . ~/.cloakbrowser/profile/NativeMessagingHosts/net.colak.bmullvad.json
-echo '{"op":"status"}' | bmullvad ext
+sudo /etc/bmullvad/nsexec sh -c 'printf "%s\n" "{\"op\":\"status\"}" | bmullvad ext'
 ```
 
-real proof needs cloak relaunched (extensions load at launch only). then click
-the icon, pick a city, and confirm the exit moved:
+After the initial update, quit and reopen both browsers once. Then toggle the VPN
+off and back on in the popup; with each state, confirm using a new tab at
+`https://am.i.mullvad.net/`. Check that the process and tabs stay open.
 
 ```bash
 sudo /etc/bmullvad/nsexec curl -fsS https://am.i.mullvad.net/json | jq -r '.ip+" "+.city'
@@ -101,11 +103,11 @@ sudo /etc/bmullvad/nsexec curl -fsS https://am.i.mullvad.net/json | jq -r '.ip+"
 
 ## gotchas
 
-- a browser launched on clearnet does not move when you switch. relaunch it.
+- an old browser outside `vpn-browser` must reopen once for in-window controls.
 - cloak must not see the extension as a bare store *directory symlink*:
   `find -type d` skips those. `sf.nix` installs the files individually, and
   `cloak` uses `find -L`.
 - if `bmullvad status` says `stale`, the key may not be on the account:
   `bmullvad device check`, then `bmullvad device register`.
-- do not `bmullvad reconnect` while a browser is in `vpn-browser`; reconnect
-  recreates the namespace. use the extension.
+- do not stop `vpn-netns.service` while Cloak is running. Use `bmullvad
+  disconnect` or the extension to switch to direct mode instead.

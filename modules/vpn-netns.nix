@@ -6,19 +6,72 @@ let
 
   ctl = pkgs.writeShellScript "bmullvad-ctl" ''
     set -euo pipefail
-    case "''${1-}" in
-      connect|up)
-        ${pkgs.systemd}/bin/systemctl start vpn-netns
+    export PATH=${pkgs.lib.makeBinPath (with pkgs; [ coreutils util-linux iproute2 systemd ])}
+    ns=${ns}
+    dns=/etc/netns/$ns/resolv.conf
+    direct=bm-direct0
+
+    route_on() { [[ -n $(ip -n "$ns" -4 route show default dev "$1" 2>/dev/null) ]]; }
+    mode() {
+      if [[ ! -e /run/netns/$ns ]]; then echo absent
+      elif route_on wg-browser; then echo vpn
+      elif route_on "$direct"; then echo direct
+      else echo blocked
+      fi
+    }
+    set_dns() {
+      # Existing browser mount namespaces bind the file's inode.
+      printf 'nameserver %s\n' "$1" > "$dns"
+    }
+    use_direct() {
+      [[ $(mode) != direct ]] || return 0
+      ip -n "$ns" -4 route flush default dev wg-browser
+      ip -n "$ns" -6 route flush default dev wg-browser
+      ip -n "$ns" link set wg-browser down
+      set_dns 10.0.2.3
+      systemctl start vpn-netns-direct.service
+      for i in {1..40}; do
+        route_on "$direct" && return 0
+        sleep .05
+      done
+      systemctl stop vpn-netns-direct.service
+      echo "bmullvad: direct browser route did not come up" >&2
+      return 1
+    }
+    use_vpn() {
+      systemctl stop vpn-netns-direct.service
+      # Fail closed rather than advertising VPN while a direct route exists.
+      if route_on "$direct"; then
+        echo "bmullvad: the direct browser route did not go away" >&2
+        return 1
+      fi
+      set_dns 10.64.0.1
+      ip -n "$ns" link set wg-browser up
+      ip -n "$ns" -4 route replace default dev wg-browser
+    }
+
+    action="''${1-}"
+    if [[ $action == mode ]]; then mode; exit; fi
+    exec 9>/run/lock/bmullvad-mode.lock
+    flock 9
+    case "$action" in
+      ensure)
+        if [[ $(mode) == absent ]]; then
+          systemctl start vpn-netns.service
+          use_direct
+        fi
+        systemctl start vpn-netns-cdp.service
+        ;;
+      connect|up|reconnect)
+        systemctl start vpn-netns.service
+        if [[ $action == reconnect ]]; then ip -n "$ns" link set wg-browser down; fi
+        use_vpn
         ;;
       disconnect|down)
-        ${pkgs.systemd}/bin/systemctl stop vpn-netns
-        ;;
-      reconnect)
-        ${pkgs.systemd}/bin/systemctl stop vpn-netns || true
-        ${pkgs.systemd}/bin/systemctl start vpn-netns
+        if [[ $(mode) != absent ]]; then use_direct; fi
         ;;
       *)
-        echo "bmullvad-ctl: usage: connect|disconnect|reconnect" >&2
+        echo "bmullvad-ctl: usage: ensure|connect|disconnect|reconnect|mode" >&2
         exit 2
         ;;
     esac
@@ -44,6 +97,9 @@ in
     description = "Browser-only Mullvad netns";
     after = [ "network-online.target" ];
     wants = [ "network-online.target" ];
+    # Do not tear down a live browser namespace on a NixOS switch.
+    restartIfChanged = false;
+    stopIfChanged = false;
     path = with pkgs; [ iproute2 wireguard-tools gawk coreutils ];
     serviceConfig = {
       Type = "oneshot";
@@ -80,15 +136,12 @@ in
 
       printf '%s' "$PRIVKEY" | ip netns exec "$NS" wg set wg-browser private-key /dev/stdin
       ip netns exec "$NS" wg set wg-browser peer "$PUBKEY" \
-        endpoint "$ENDPOINT" \
-        allowed-ips 0.0.0.0/0,::0/0
+        endpoint "$ENDPOINT" allowed-ips 0.0.0.0/0,::0/0 persistent-keepalive 25
 
       for addr in ''${ADDRS//,/ }; do
         ip -n "$NS" addr add "$addr" dev wg-browser
       done
 
-      ip -n "$NS" link set wg-browser up
-      ip -n "$NS" route add default dev wg-browser
       ip -n "$NS" link set lo up
 
       mkdir -p /etc/netns/"$NS"
@@ -99,6 +152,18 @@ in
     '';
   };
 
+  # Only alive while the user explicitly runs the browser without the VPN.
+  # User-mode networking does not put a direct route on the host or expose CDP.
+  systemd.services.vpn-netns-direct = {
+    description = "Direct egress for the browser namespace (VPN off)";
+    after = [ "vpn-netns.service" ];
+    bindsTo = [ "vpn-netns.service" ];
+    partOf = [ "vpn-netns.service" ];
+    restartIfChanged = false;
+    stopIfChanged = false;
+    serviceConfig.ExecStart = "${pkgs.slirp4netns}/bin/slirp4netns --configure --disable-host-loopback --enable-sandbox --enable-seccomp --netns-type=path /run/netns/${ns} bm-direct0";
+  };
+
   # Cloak CDP stays on the host loopback even when chrome is in vpn-browser.
   # bind 127.0.0.1 only — do not Funnel 9222.
   systemd.services.vpn-netns-cdp = {
@@ -107,10 +172,12 @@ in
     bindsTo = [ "vpn-netns.service" ];
     partOf = [ "vpn-netns.service" ];
     wantedBy = [ "vpn-netns.service" ];
+    # A legacy browser may still own host :9222 during the one-time migration.
+    startLimitIntervalSec = 0;
     serviceConfig = {
       Type = "simple";
       Restart = "always";
-      RestartSec = "1s";
+      RestartSec = "5s";
       ExecStart = cdpForward;
     };
   };

@@ -177,7 +177,7 @@ let
           fi
         done
         IFS=,
-        exec ${bmullvadJoin}/bin/bmullvad-join -- ${chromium}/bin/chromium \
+        exec ${bmullvadJoin}/bin/bmullvad-join --ensure -- ${chromium}/bin/chromium \
           --load-extension="''${extensions[*]}" --allow-legacy-extension-manifests \
           --disable-features=ExtensionManifestV2Unsupported,ExtensionManifestV2Disabled "$@"
       '';

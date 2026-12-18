@@ -24,10 +24,14 @@ default location if you have never set one: **Amsterdam** (`nl ams`). identity (
 
 ## behavior
 
-- `connect` starts netns `vpn-browser` with the current peer. host routes, tailscale, and system `mullvad` stay put.
-- `cloak` / `mullvad-browser` join `vpn-browser` at launch if it is up. if it is down, they start on clearnet.
-- already-open windows stay on the net they were born on. `connect` does not yank a clearnet Cloak; quit and launch again.
-- `relay set location` writes `~/.config/bmullvad/{location,peer}` and reconnects if already up.
+- `connect` turns on WireGuard in `vpn-browser`; `disconnect` changes it to
+  direct egress instead of shutting the namespace down. Host routes, Firefox,
+  and system Mullvad stay put.
+- On sfnix, `cloak` uses this namespace even in direct mode, so a toggle
+  changes the route in place. An old window outside it must reopen once.
+- `relay set location` writes `~/.config/bmullvad/{location,peer}` and changes
+  the configured peer in place. The extension also enables the VPN when you
+  choose a location.
 - CDP remains `127.0.0.1:9222` on the **host** loopback even when chrome is inside `vpn-browser`. do not Funnel 9222.
 
 ## files

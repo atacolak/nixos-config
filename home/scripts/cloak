@@ -77,7 +77,9 @@ if JANITOR_BIN="$(command -v "${JANITOR}" 2>/dev/null)"; then
   setsid "${JANITOR_BIN}" --port "${CDP_PORT}" --daemon >/dev/null 2>&1 </dev/null &
 fi
 
-exec bmullvad-join -- "${browser_runtime[@]}" "${CHROME}" \
+join_args=()
+if [[ ${HOSTNAME:-} == sfnix ]]; then join_args+=(--ensure); fi
+exec bmullvad-join "${join_args[@]}" -- "${browser_runtime[@]}" "${CHROME}" \
   --user-data-dir="${PROFILE}" \
   --remote-debugging-port="${CDP_PORT}" \
   --remote-debugging-address=127.0.0.1 \

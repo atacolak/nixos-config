@@ -1,10 +1,16 @@
 #!/usr/bin/env bash
-# Launch-time join: run a command in vpn-browser when bmullvad is up, else host net.
+# Join an existing browser netns, or ensure one for a live-switching Cloak.
 set -euo pipefail
 
 NSEXEC="${BMULLVAD_NSEXEC:-/etc/bmullvad/nsexec}"
 NS_PATH="${BMULLVAD_NS_PATH:-/var/run/netns/vpn-browser}"
 SUDO="${BMULLVAD_SUDO:-/run/wrappers/bin/sudo}"
+
+if [[ "${1:-}" == "--ensure" ]]; then
+  CTL="${BMULLVAD_CTL:-/etc/bmullvad/ctl}"
+  "${SUDO}" -n "${CTL}" ensure
+  shift
+fi
 
 if [[ "${1:-}" == "--" ]]; then
   shift
@@ -20,8 +26,8 @@ if [[ ! -e "${NS_PATH}" ]]; then
 fi
 
 if [[ ! -x "${NSEXEC}" ]]; then
-  echo "bmullvad-join: netns is up but ${NSEXEC} missing; starting on clearnet" >&2
-  exec "$@"
+  echo "bmullvad-join: netns is up but ${NSEXEC} is missing" >&2
+  exit 1
 fi
 
 exec "${SUDO}" "${NSEXEC}" "${SUDO}" -u sf env \

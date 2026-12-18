@@ -15,7 +15,7 @@ This setup:
 | CDP | `127.0.0.1:9222` every launch (host loopback, even when chrome is in vpn-browser) |
 | agents | attach, scrape the tab you're on, click — same cookies |
 | firefox | stays human-only (`firefox-session`) |
-| vpn | joins `bmullvad` at launch if that connection is up; otherwise clearnet |
+| vpn | joins `vpn-browser` in both modes; the Mullvad extension switches routes without closing the browser |
 
 Do not `--remote-debugging-port` on Firefox. Do not Funnel 9222. See `docs/runbooks/bmullvad.md`.
 
@@ -73,7 +73,6 @@ python3 -m daemon.main --worker sfnix-daily --cdp-url http://127.0.0.1:9222 --un
 
 ## rebuild
 
-`sudo nixos-rebuild switch --flake ~/nixos-config#laptop`
-then a **new** shell so `cloak` is the store copy without `steam-run`.
-
-`bmullvad connect` while Cloak is already on clearnet does not move that window. quit and `cloak` again to join.
+Run `nixrebuild` on sfnix. Quit and reopen Cloak once after the VPN controls
+update to load the new extension and launcher. Subsequent VPN toggles and
+relay changes do not require reopening.

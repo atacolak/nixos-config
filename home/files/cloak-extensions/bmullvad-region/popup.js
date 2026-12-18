@@ -60,12 +60,17 @@ function renderStatus() {
   const st = status.state || "disconnected";
   $state.textContent = st;
   $state.className = st;
-  // nothing to disconnect when there is no tunnel
-  $disconnect.disabled = st === "disconnected" || busy;
-  $disconnect.title =
-    st === "disconnected" ? "nothing to disconnect" : "disconnect the browser tunnel";
+  const powerLabel = st === "disconnected" ? "Connect browser VPN" : "Disconnect browser VPN";
+  $disconnect.disabled = status.managed !== true || busy;
+  $disconnect.title = powerLabel;
+  $disconnect.setAttribute("aria-label", powerLabel);
 
   const bits = [];
+  if (status.managed === false) {
+    $detail.textContent = "Reopen the browser once to enable VPN controls";
+    return;
+  }
+  if (st === "disconnected") bits.push("Direct connection");
   if (status.relay) bits.push(status.relay);
   if (status.city && status.country) bits.push(status.city + ", " + status.country);
   $detail.textContent = bits.join(" · ");
@@ -262,7 +267,6 @@ function render() {
 function pokeWorker() {
   try {
     chrome.runtime.sendMessage({ type: "sync" }, () => {
-      // nothing to do with the answer; errors just mean no worker listening
       void chrome.runtime.lastError;
     });
   } catch (_) {}
@@ -272,10 +276,10 @@ async function settle() {
   // a fresh peer needs a handshake before it reports connected, so poll
   // briefly instead of painting one mid-switch sample and stopping.
   for (let i = 0; i < 12; i++) {
-    await refresh();
-    if (status && status.state === "connected") return;
-    await new Promise((r) => setTimeout(r, 1000));
+    if ((await refresh()).state === "connected") return;
+    if (i < 11) await new Promise((r) => setTimeout(r, 1000));
   }
+  throw new Error("This relay is not responding. Choose another region or turn the VPN off.");
 }
 
 async function switchTo(cc, cityCode) {
@@ -287,59 +291,54 @@ async function switchTo(cc, cityCode) {
   $state.className = "";
   try {
     const res = await call("set", cityCode ? { cc, city: cityCode } : { cc });
-    if (res.relay) $footer.textContent = "now on " + res.relay;
+    if (res.relay) $footer.textContent = "selected " + res.relay;
     await settle();
-    pokeWorker();
     render();
   } catch (e) {
     $err.textContent = e.message;
   } finally {
     busy = false;
+    pokeWorker();
     renderStatus();
   }
 }
 
-async function disconnect() {
-  if (busy) return;
+async function toggleVpn() {
+  if (busy || status?.managed !== true) return;
+  const connect = status.state === "disconnected";
   busy = true;
   renderStatus();
   $err.textContent = "";
-  $state.textContent = "disconnecting…";
+  $state.textContent = connect ? "connecting…" : "switching to direct…";
   $state.className = "";
   try {
-    await call("down");
-    for (let i = 0; i < 8; i++) {
-      await refresh();
-      if (status && status.state === "disconnected") break;
-      await new Promise((r) => setTimeout(r, 500));
-    }
-    pokeWorker();
+    const result = await call(connect ? "up" : "down");
+    status = result;
+    if (connect) await settle();
     render();
   } catch (e) {
     $err.textContent = e.message;
   } finally {
     busy = false;
+    pokeWorker();
     renderStatus();
   }
 }
 
 async function refresh() {
-  try {
-    const s = await call("status");
-    status = s.status || s;
-    renderStatus();
-    // remember it so the next open paints instantly instead of waiting
-    try { chrome.storage.local.set({ "bmullvad.status": status }); } catch (_) {}
-  } catch (e) {
-    $err.textContent = e.message;
-  }
+  const s = await call("status");
+  status = s.status || s;
+  renderStatus();
+  // Remember it so the next open paints immediately.
+  try { chrome.storage.local.set({ "bmullvad.status": status }); } catch (_) {}
+  return status;
 }
 
 /* ---------- boot ---------- */
 
 async function boot() {
   $search.addEventListener("input", render);
-  $disconnect.addEventListener("click", disconnect);
+  $disconnect.addEventListener("click", toggleVpn);
   $search.focus();
 
   // Paint from cache and stop. Nothing below this line may block the first
@@ -359,9 +358,7 @@ async function boot() {
   if (!relays.length) $footer.textContent = "loading exits…";
 
   // Whatever is still missing gets filled in behind the painted frame.
-  refresh().then(() => {
-    if (!relays.length) render();
-  });
+  refresh().catch((e) => { $err.textContent = e.message; });
   if (!staged) {
     loadRelays()
       .then(() => render())

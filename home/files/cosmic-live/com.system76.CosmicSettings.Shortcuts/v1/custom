@@ -1,6 +1,7 @@
 {
     (modifiers: [Super]): Disable,
     (modifiers: [Super], key: "a"): ToggleWindowFloating,
+    (modifiers: [Super], key: "g"): Spawn("quick-record"),
     (modifiers: [Super], key: "space"): Spawn("/etc/profiles/per-user/sf/bin/fuzzel"),
     (modifiers: [Ctrl], key: "space"): Spawn("/etc/profiles/per-user/sf/bin/handy --toggle-transcription"),
     (modifiers: [Ctrl, Shift], key: "space"): Spawn("/etc/profiles/per-user/sf/bin/handy --toggle-post-process"),

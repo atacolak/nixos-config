@@ -1,0 +1,244 @@
+#!/usr/bin/env python3
+"""Record the selected Wayland output until Caps+G or Stop & copy."""
+import ctypes
+import os
+from pathlib import Path
+from datetime import datetime
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+# Load layer-shell before GTK loads libwayland and claims the client symbols.
+ctypes.CDLL(os.environ["QUICK_RECORD_LAYER_SHELL"], mode=ctypes.RTLD_GLOBAL)
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
+gi.require_version("Gtk4LayerShell", "1.0")
+from gi.repository import Gdk, Gio, GLib, Gtk, Gtk4LayerShell as LayerShell
+
+FPS = 15
+
+
+def notify(title, body):
+    subprocess.Popen(["notify-send", title, body], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def notify_saved(clip, copied):
+    with tempfile.TemporaryFile() as token:
+        choice = subprocess.run([
+            "notify-send", "--app-name=Quick Record", "--icon=video-x-generic",
+            "--action=default=Show in Files", "--action=reveal=Show in Files",
+            f"--activation-token-fd={token.fileno()}",
+            "Screen recording saved",
+            f"{GLib.markup_escape_text(clip.name)}\n"
+            + ("MP4 copied to clipboard." if copied else "Could not copy to clipboard."),
+        ], pass_fds=(token.fileno(),), capture_output=True, text=True)
+        if choice.returncode or choice.stdout.strip() not in {"reveal", "default"}:
+            return
+        token.seek(0)
+        startup_id = token.read().decode("utf-8").strip()
+
+    try:
+        Gio.bus_get_sync(Gio.BusType.SESSION, None).call_sync(
+            "org.freedesktop.FileManager1", "/org/freedesktop/FileManager1",
+            "org.freedesktop.FileManager1", "ShowItems",
+            GLib.Variant("(ass)", ([clip.as_uri()], startup_id)),
+            None, Gio.DBusCallFlags.NONE, 5000, None,
+        )
+    except GLib.Error as error:
+        print(f"quick-record: {error}", flush=True)
+        notify("Could not show recording in Files", str(clip))
+
+
+def focused_output():
+    result = subprocess.run(["cosmic-focused-output"], text=True, stdout=subprocess.PIPE, timeout=3)
+    if result.returncode == 2:
+        result = subprocess.run(["slurp", "-o", "-r", "-f", "%l"], text=True, stdout=subprocess.PIPE)
+        return result.stdout.strip() if result.returncode == 0 else None
+    result.check_returncode()
+    return result.stdout.strip() or None
+
+
+def make_clip(output, clip, stop):
+    # grim uses COSMIC's supported image-copy protocol one frame at a time.
+    # FFmpeg timestamps the frames as they arrive, so encoding load doesn't speed up the clip.
+    with tempfile.TemporaryFile() as log:
+        encoder = subprocess.Popen([
+            "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostats", "-y",
+            "-probesize", "32", "-analyzeduration", "0", "-use_wallclock_as_timestamps", "1",
+            "-f", "image2pipe", "-framerate", "1000", "-c:v", "ppm", "-i", "pipe:0",
+            "-an", "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2,format=yuv420p", "-r", str(FPS),
+            "-c:v", "libx264", "-preset", "ultrafast", "-threads", "2", "-crf", "23",
+            "-movflags", "+faststart", str(clip),
+        ], stdin=subprocess.PIPE, stderr=log)
+        try:
+            next_frame = time.monotonic()
+            while not stop.is_set():
+                subprocess.run(["grim", "-c", "-o", output, "-t", "ppm", "-"],
+                               stdout=encoder.stdin, stderr=log, check=True, timeout=3)
+                next_frame = max(next_frame + 1 / FPS, time.monotonic())
+                stop.wait(max(0, next_frame - time.monotonic()))
+            encoder.stdin.close()  # EOF finalizes the MP4; no capture signal handler involved.
+            if encoder.wait(timeout=12) != 0:
+                raise RuntimeError("The video encoder could not finish the MP4.")
+        except Exception:
+            log.seek(0)
+            print(log.read().decode(errors="replace"), flush=True)
+            raise
+        finally:
+            encoder.stdin.close()
+            if encoder.poll() is None:
+                encoder.kill()
+                encoder.wait()
+    video = subprocess.check_output([
+        "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_type",
+        "-of", "csv=p=0", str(clip),
+    ], text=True)
+    if video.strip() != "video":
+        raise RuntimeError("No playable video was captured.")
+
+
+class Recorder(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id="net.colak.QuickRecord")
+        self.window = None
+
+    def do_startup(self):
+        Gtk.Application.do_startup(self)
+        action = Gio.SimpleAction.new("stop", None)
+        action.connect("activate", self.stop)
+        self.add_action(action)
+
+    def do_activate(self):
+        if self.window:
+            self.stop()
+            return
+        if not LayerShell.is_supported():
+            notify("Screen recording", "The on-screen recording control requires Wayland layer shell.")
+            return
+        try:
+            output = focused_output()
+        except (OSError, subprocess.SubprocessError):
+            notify("Screen recording", "Could not identify a focused display.")
+            return
+        if not output:
+            return
+        self.stop_event = threading.Event()
+        self.started_at = time.monotonic()
+        self.show_control(output)
+        thread = threading.Thread(target=self.record, args=(output,), daemon=True)
+        thread.start()
+
+    def show_control(self, output):
+        self.window = Gtk.ApplicationWindow(application=self, decorated=False, resizable=False)
+        self.window.set_title("Video recording")
+        self.window.add_css_class("quick-record-bar")
+        LayerShell.init_for_window(self.window)
+        LayerShell.set_namespace(self.window, "quick-record")
+        LayerShell.set_layer(self.window, LayerShell.Layer.OVERLAY)
+        LayerShell.set_keyboard_mode(self.window, LayerShell.KeyboardMode.NONE)
+        for edge in (LayerShell.Edge.TOP, LayerShell.Edge.RIGHT):
+            LayerShell.set_anchor(self.window, edge, True)
+            LayerShell.set_margin(self.window, edge, 16)
+        monitors = self.window.get_display().get_monitors()
+        for monitor in monitors:
+            if monitor.get_connector() == output:
+                LayerShell.set_monitor(self.window, monitor)
+                break
+
+        row = Gtk.Box(spacing=10)
+        row.set_margin_start(10)
+        row.set_margin_end(6)
+        row.set_margin_top(5)
+        row.set_margin_bottom(5)
+        marker = Gtk.Label(label="● REC")
+        marker.add_css_class("quick-record-status")
+        self.timer = Gtk.Label(label="00:00")
+        self.timer.add_css_class("quick-record-clock")
+        button = Gtk.Button(label="Stop & copy", action_name="app.stop")
+        row.append(marker)
+        row.append(self.timer)
+        row.append(button)
+        self.window.set_child(row)
+        self.window.connect("close-request", self.close_control)
+        css = Gtk.CssProvider()
+        css.load_from_string("""
+          .quick-record-bar { background: #20232a; color: #f5f6f8;
+                              border: 1px solid #414650; border-radius: 12px; }
+          .quick-record-status { color: #ff858a; font-weight: 700; }
+          .quick-record-clock { font-variant-numeric: tabular-nums; }
+          .quick-record-bar button { background: #3a414d; color: #fff;
+                                      min-height: 26px; padding: 0 9px; border-radius: 7px; }
+        """)
+        Gtk.StyleContext.add_provider_for_display(
+            Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        self.window.present()
+        self.tick_id = GLib.timeout_add(250, self.tick)
+
+    def tick(self):
+        minute, second = divmod(int(time.monotonic() - self.started_at), 60)
+        self.timer.set_text(f"{minute:02}:{second:02}")
+        return True
+
+    def close_control(self, _window):
+        self.stop()
+        return True
+
+    def stop(self, *_):
+        if not self.window or self.stop_event.is_set():
+            return
+        self.stop_event.set()
+        GLib.source_remove(self.tick_id)
+        self.tick_id = None
+        self.timer.set_text("Saving…")
+        self.lookup_action("stop").set_enabled(False)
+
+    def record(self, output):
+        try:
+            videos = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_VIDEOS)
+            directory = Path(videos or Path.home() / "Videos") / "Recordings"
+            directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+            with tempfile.TemporaryDirectory(prefix=".quick-record-", dir=directory) as scratch:
+                partial = Path(scratch) / "clip.mp4"
+                make_clip(output, partial, self.stop_event)
+                stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S_%f")
+                clip = directory / f"Recording_{stamp}.mp4"
+                os.replace(partial, clip)
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            print(f"quick-record: {error}", flush=True)
+            GLib.idle_add(self.finished, None, False)
+            return
+
+        copied = False
+        try:
+            with clip.open("rb") as stream:
+                copied = subprocess.run(["wl-copy", "--type", "video/mp4"], stdin=stream,
+                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+        except OSError as error:
+            print(f"quick-record: {error}", flush=True)
+        GLib.idle_add(self.finished, clip, copied)
+
+    def finished(self, clip, copied):
+        if self.tick_id is not None:
+            GLib.source_remove(self.tick_id)
+        if clip is None:
+            notify("Screen recording failed", "Could not save a playable MP4. The clipboard was not changed.")
+        else:
+            # Wait for notification actions in a separate process, not the recorder.
+            subprocess.Popen(
+                [sys.executable, __file__, "--notify-saved", str(clip), "yes" if copied else "no"],
+                start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            )
+        self.window.destroy()
+        self.window = None
+        return False
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 4 and sys.argv[1] == "--notify-saved":
+        notify_saved(Path(sys.argv[2]), sys.argv[3] == "yes")
+        raise SystemExit(0)
+    raise SystemExit(Recorder().run(None))

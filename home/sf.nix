@@ -108,6 +108,40 @@ let
     text = builtins.readFile ./scripts/screen-capture;
   };
 
+  cosmicFocusedOutput = pkgs.runCommandCC "cosmic-focused-output" {
+    nativeBuildInputs = with pkgs; [ pkg-config wayland-scanner ];
+    buildInputs = with pkgs; [ wayland ];
+  } ''
+    cosmic=${pkgs.cosmic-protocols}/share/cosmic-protocols/unstable
+    standard=${pkgs.wayland-protocols}/share/wayland-protocols/staging
+    info="$cosmic/cosmic-toplevel-info-unstable-v1.xml"
+    wayland-scanner client-header "$info" cosmic-toplevel.h
+    for protocol in "$info" "$cosmic/cosmic-workspace-unstable-v1.xml" \
+      "$standard/ext-workspace/ext-workspace-v1.xml" \
+      "$standard/ext-foreign-toplevel-list/ext-foreign-toplevel-list-v1.xml"; do
+      wayland-scanner private-code "$protocol" "$(basename "$protocol" .xml).c"
+    done
+    mkdir -p "$out/bin"
+    "$CC" -O2 -I. ${./scripts/cosmic-focused-output.c} ./*.c \
+      $(pkg-config --cflags --libs wayland-client) -o "$out/bin/cosmic-focused-output"
+  '';
+
+  quickRecord = pkgs.writeShellApplication {
+    name = "quick-record";
+    runtimeInputs = [ cosmicFocusedOutput (pkgs.python3.withPackages (ps: [ ps.pygobject3 ])) ] ++ (with pkgs; [
+      ffmpeg grim libnotify slurp wl-clipboard
+    ]);
+    text = ''
+      # The small overlay does not need a GPU renderer alongside capture.
+      export GSK_RENDERER=cairo
+      export QUICK_RECORD_LAYER_SHELL=${pkgs.gtk4-layer-shell}/lib/libgtk4-layer-shell.so
+      export GI_TYPELIB_PATH=${lib.makeSearchPathOutput "out" "lib/girepository-1.0" (with pkgs; [
+        gtk4 gtk4-layer-shell glib gobject-introspection pango harfbuzz gdk-pixbuf graphene
+      ])}
+      exec python3 ${./scripts/quick-record}
+    '';
+  };
+
   snip = pkgs.writeShellApplication {
     name = "snip";
     runtimeInputs = with pkgs; [ sway-contrib.grimshot grim slurp wl-clipboard libnotify ];
@@ -454,6 +488,7 @@ in
     handySwayStart
     shotToClipboard
     screenCapture
+    quickRecord
     cosmicSnapshot
     cosmicRestore
     snip

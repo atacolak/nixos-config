@@ -54,6 +54,21 @@ swaymsg -s /run/user/1000/sway-ipc.*.sock reload
 command -v kitty-shade task-terminal audio-toggle audio-input-toggle wmutil i3-spawn-here sway-kill-clean handy
 ```
 
+On sfnix in COSMIC, **Caps+G** starts recording the full focused display
+without audio. A small **REC** timer stays in the corner. Press Caps+G again
+or click **Stop & copy** to save the MP4 in `~/Videos/Recordings` (or the
+configured Videos folder) and put it on the clipboard. Click the saved
+notification to open the folder in Files with that clip selected.
+If focus is ambiguous across several displays, pick one in the prompt.
+**Caps+A** still toggles floating.
+
+After stopping, check the Wayland clipboard without clearing it:
+
+```bash
+wl-paste --list-types
+wl-paste --type video/mp4 --no-newline | ffprobe -v error -show_streams -i pipe:0
+```
+
 ## kmonad keyboard
 
 ```bash

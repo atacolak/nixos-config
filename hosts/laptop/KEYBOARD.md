@@ -15,7 +15,7 @@ device: `/dev/input/by-path/platform-i8042-serio-0-event-kbd`
 
 single press / hold → `lmet` (Super/Meta, which Sway calls `$mod` / Mod4).
 quick double tap inside 300ms → real Caps Lock.
-- Hold Caps by itself for 300 ms in COSMIC to peek at Workspaces Overview.
+- Hold Caps by itself for one second in COSMIC to peek at Workspaces Overview.
   Release it to dismiss the overview; using Caps as a shortcut modifier
   cancels the peek. The COSMIC session receives only the marker edges,
   not access to the keyboard device.

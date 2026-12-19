@@ -12,7 +12,7 @@ import time
 INPUT_EVENT = struct.Struct("@llHHi")  # sfnix's x86_64 Linux evdev ABI
 EV_KEY, KEY_UNKNOWN = 1, 240
 EV_SYN, SYN_REPORT, SYN_DROPPED = 0, 0, 3
-HOLD_SECONDS = 0.300
+HOLD_SECONDS = 1.0
 
 
 def stop(*_):

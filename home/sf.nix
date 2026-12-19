@@ -58,6 +58,17 @@ let
     ${builtins.readFile ./scripts/audio-input-toggle}
   '';
 
+  blendView = pkgs.callPackage ../pkgs/blend-view { };
+  # A web page may request the viewer, never a file, option or remote URL.
+  openBlendView = pkgs.writeShellScript "open-blend-view" ''
+    [ "$#" -eq 1 ] || exit 1
+    case "$1" in
+      blend-view://open|blend-view://open/) exec ${lib.getExe blendView} ;;
+      blend-view://panel/*) exec ${lib.getExe blendView} --panel "$1" ;;
+      *) exit 1 ;;
+    esac
+  '';
+
   modernMinimalUiSounds = pkgs.callPackage ../pkgs/modern-minimal-ui-sounds.nix { };
 
   # handy: pkgs.handy from nixpkgs (drops AppImage requireFile)
@@ -502,7 +513,10 @@ in
     rhtml
     bmullvad
     bmullvadNativeHost
-  ] ++ lib.optionals (osConfig.networking.hostName == "sfnix") [ airpodsFix cloakExocortex cloakExocortexLogin tern ] ++ [
+  ] ++ lib.optionals (osConfig.networking.hostName == "sfnix") [
+    airpodsFix cloakExocortex cloakExocortexLogin tern
+    blendView
+  ] ++ [
     launchRoblox
     soberUpdate
   ];
@@ -617,6 +631,15 @@ in
     };
   };
 
+  xdg.desktopEntries."blend-view.open" = lib.mkIf (osConfig.networking.hostName == "sfnix") {
+    name = "Blend View";
+    icon = "blend-view";
+    exec = "${openBlendView} %u";
+    noDisplay = true;
+    terminal = false;
+    mimeType = [ "x-scheme-handler/blend-view" ];
+  };
+
   xdg.desktopEntries.cloak = {
     name = "Cloak";
     genericName = "Web Browser";
@@ -723,12 +746,14 @@ in
   xdg.mimeApps = {
     enable = true;
     defaultApplications = {
+      "application/x-blender" = lib.mkIf (osConfig.networking.hostName == "sfnix") [ "blender.desktop" ];
       "inode/directory" = [ "thunar.desktop" ];
 
       "x-scheme-handler/http" = [ "firefox.desktop" ];
       "x-scheme-handler/https" = [ "firefox.desktop" ];
       "x-scheme-handler/about" = [ "firefox.desktop" ];
       "x-scheme-handler/unknown" = [ "firefox.desktop" ];
+      "x-scheme-handler/blend-view" = lib.mkIf (osConfig.networking.hostName == "sfnix") [ "blend-view.open.desktop" ];
       "x-scheme-handler/terminal" = [ "kitty.desktop" ];
       "text/html" = [ "firefox.desktop" ];
       "text/xml" = [ "firefox.desktop" ];
@@ -755,6 +780,8 @@ in
       "x-scheme-handler/roblox-player" = [ "org.vinegarhq.Sober.desktop" ];
     };
     associations.added = {
+      "application/x-blender" = lib.mkIf (osConfig.networking.hostName == "sfnix") [ "blend-view.desktop" ];
+      "model/gltf-binary" = lib.mkIf (osConfig.networking.hostName == "sfnix") [ "blend-view.desktop" ];
       "inode/directory" = [ "thunar.desktop" ];
       "x-scheme-handler/http" = [ "firefox.desktop" ];
       "x-scheme-handler/https" = [ "firefox.desktop" ];

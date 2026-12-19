@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="tr"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Blend View</title><link rel="stylesheet" href="style.css">
+<link rel="icon" href="icon.svg">
+</head><body>
+<header>
+  <div class="brand"><img width="32" height="32" alt="" src="icon.svg"><strong>Blend View</strong></div>
+  <label class="select file" title="Son dosyalar"><select id="files" aria-label="Son dosyalar"></select></label>
+  <button id="open" data-icon="folder" title="Dosya aç · Ctrl O"><span>Dosya aç</span></button>
+  <input hidden id="picker" type="file" accept=".blend,.glb">
+  <div class="grow"></div>
+  <button id="reload" hidden data-icon="refresh">Yeni sürüm</button>
+  <button id="edit" data-icon="launch" title="Kaynağı Blender’da aç" hidden><span>Blender’da aç</span></button>
+  <a id="save" hidden data-icon="download" title="GLB indir" aria-label="GLB indir"></a>
+  <button id="fullscreen" data-icon="expand" title="Tam ekran"></button>
+</header>
+<main>
+  <section id="stage">
+    <div id="canvasBox"></div>
+    <div id="tools" hidden>
+      <label class="select control" title="Sahne" data-icon="layers"><select id="scenes" aria-label="Sahne"></select></label>
+      <div class="grow"></div>
+      <div class="control">
+        <button id="camera" data-icon="camera" title="Sahne kamerası · C">Kamera</button>
+        <button id="fit" data-icon="fit" title="Seçime veya sahneye odaklan · F"></button>
+        <button id="wire" data-icon="wire" title="Tel kafes · W"></button>
+        <button id="panel" data-icon="list" title="Nesneler · O"></button>
+      </div>
+    </div>
+    <div id="message" role="status">Sahne hazırlanıyor…</div>
+    <div id="drop" hidden>.blend veya .glb dosyasını bırak</div>
+    <div class="info"><div id="stats"></div><div id="hint"></div></div>
+    <div id="selection" class="control" hidden>
+      <b id="object"></b>
+      <button id="focus" data-icon="fit" title="Odaklan · F"></button>
+      <button id="solo" data-icon="eye" title="Tek göster · I"></button>
+      <button id="clear" data-icon="close" title="Seçimi temizle · Esc"></button>
+    </div>
+  </section>
+  <aside hidden><div class="asideTitle">Nesneler <span id="total"></span><div class="grow"></div><button id="reset" title="Tümünü göster" data-icon="refresh"></button><button id="close" data-icon="close" title="Kapat"></button></div>
+    <input id="filter" type="search" placeholder="Nesne ara…" aria-label="Nesne ara"><div id="list"></div>
+  </aside>
+</main>
+<footer hidden>
+  <div id="markers"></div>
+  <input type="range" id="scrub" min="1" max="416" value="1" step="1" aria-label="Kare">
+  <div id="transport">
+    <div class="left"><input id="frame" type="number" min="1" value="1" aria-label="Kareye git"><span id="last"></span><span id="fps"></span></div>
+    <div class="center">
+      <button id="back" data-icon="back" title="Başa dön · Home"></button>
+      <button id="prev" data-icon="prev" title="Önceki kare · ←"></button>
+      <button id="play" data-icon="play" title="Oynat veya duraklat · Boşluk"></button>
+      <button id="next" data-icon="next" title="Sonraki kare · →"></button>
+      <button id="end" data-icon="end" title="Sona git · End"></button>
+    </div>
+    <div class="right"><button id="loop" data-icon="loop" title="Döngü" aria-pressed="true"></button>
+    <label class="select"><select id="speed" title="Oynatma hızı" aria-label="Oynatma hızı"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option><option value="2">2×</option></select></label></div>
+  </div>
+</footer>
+<script type="module" src="viewer.js"></script></body></html>

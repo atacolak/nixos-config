@@ -255,9 +255,7 @@ let
     name = "cloak";
     runtimeInputs = [ bmullvadJoin cloakJanitor pkgs.findutils pkgs.coreutils pkgs.util-linux ]
       ++ lib.optionals (osConfig.networking.hostName == "sfnix") [ pkgs.steam-run ];
-    text = lib.optionalString (osConfig.networking.hostName == "sfnix") ''
-      export CLOAK_RENDERER="''${CLOAK_RENDERER:-vulkan}"
-    '' + builtins.readFile ./scripts/cloak;
+    text = builtins.readFile ./scripts/cloak;
   };
 
   # The extension's toolbar icon is the exit country's flag. Chromium refuses

@@ -175,7 +175,7 @@ The laptop's Mesa RADV driver exposes Vulkan `shaderFloat16` and
 device request and canvas rendering; a non-null adapter alone is not a pass.
 Firefox release needs `dom.webgpu.enabled=true`. Chromium needs Vulkan for
 Dawn but uses ANGLE OpenGL for Wayland compositing (`--use-angle=gl`).
-Cloak 146 needs `steam-run` for its graphics libraries and ANGLE Vulkan
-instead of its SwiftShader default. The launcher still joins `vpn-browser`
-before starting the runtime. `CLOAK_RENDERER=software cloak` opts out.
-These laptop-only defaults take effect after a rebuild and browser restart.
+Cloak 146 defaults to SwiftShader on COSMIC for video playback. Its Vulkan
+compositor reports that its Wayland surface is unsupported. The experimental
+`CLOAK_RENDERER=vulkan cloak` path still uses `steam-run`, but is not the daily
+default. The render mode does not change browser VPN routing.

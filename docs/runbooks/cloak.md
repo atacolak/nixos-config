@@ -21,7 +21,11 @@ Do not `--remote-debugging-port` on Firefox. Do not Funnel 9222. See `docs/runbo
 
 ## launch
 
-fuzzel → **Cloak**, or `cloak`. Binary: `~/.cloakbrowser/chromium-146.0.7680.177.5/chrome` (generic ELF via `programs.nix-ld`). Do **not** wrap with `steam-run` (missing nss/nspr). SwiftShader (`--use-angle=swiftshader`) because Mesa `libEGL.so.1` is not on nix-ld.
+fuzzel → **Cloak**, or `cloak`. The Chromium 146 binary runs via `nix-ld`
+and defaults to ANGLE SwiftShader. The Vulkan compositor cannot create a
+Wayland output surface on this laptop. On a generation that still defaults
+to Vulkan, quit Cloak and run `CLOAK_RENDERER=software cloak` to use the
+working renderer without rebuilding.
 
 Extensions load from `~/.cloakbrowser/extensions/*/manifest.json` at launch.
 `gemini-mcp-autoallow` clicks **Allow** on gemini.google.com MCP cards
